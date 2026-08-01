@@ -3,6 +3,7 @@ import { listCommand } from './commands/list.js';
 import { downloadCommand } from './commands/download.js';
 import { transcriptCommand } from './commands/transcript.js';
 import { syncCommand } from './commands/sync.js';
+import { syncAudioCommand } from './commands/sync-audio.js';
 
 const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   login: loginCommand,
@@ -10,6 +11,7 @@ const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   download: downloadCommand,
   transcript: transcriptCommand,
   sync: syncCommand,
+  'sync-audio': syncAudioCommand,
 };
 
 export async function run(args: string[]): Promise<void> {
@@ -43,5 +45,6 @@ Commands:
   list                  List recordings
   download <id> [dir]   Download audio file
   transcript <id>       Print transcript
-  sync <folder>         Download all new recordings to folder`);
+  sync <folder>         Download all new recordings' transcripts to folder (Plaud's cloud transcript, as markdown)
+  sync-audio <folder>   Download all new recordings' raw audio to folder (for local/on-prem transcription pipelines)`);
 }
