@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { PlaudConfig, PlaudAuth, PlaudClient } from '@plaud/core';
+import { audioFileName, tooLong } from './sync-audio-name.js';
 
 // Dedup state lives OUTSIDE the sync folder deliberately: the sync folder
 // (e.g. call-pipeline's inbox/) is a work queue - a downstream pipeline
@@ -36,6 +37,10 @@ function markSynced(statePath: string, id: string): void {
 }
 
 export async function syncAudioCommand(args: string[]): Promise<void> {
+  // plaud sync-audio <folder> [--max-minutes N]   (recordings longer than N are held, not downloaded)
+  const mi = args.indexOf('--max-minutes');
+  const maxMinutes = mi >= 0 ? Number(args[mi + 1]) : 0;
+  if (mi >= 0) args = args.filter((_, i) => i !== mi && i !== mi + 1);
   const folder = args[0];
   if (!folder) {
     console.error('Usage: plaud sync-audio <folder>');
@@ -56,28 +61,42 @@ export async function syncAudioCommand(args: string[]): Promise<void> {
 
   let fetched = 0;
   let failed = 0;
+  let held = 0;
   for (const rec of recordings) {
     if (synced.has(rec.id)) continue;
 
+    if (tooLong(rec, maxMinutes)) {
+      // Not marked as synced: it is reported every run until someone decides.
+      console.log(`HELD (longer than ${maxMinutes} min, not downloaded): ${rec.filename} (${rec.id}), ${Math.round(rec.duration / 60000)} min`);
+      held++;
+      continue;
+    }
     console.log(`Fetching audio: ${rec.filename} (${rec.id})...`);
     try {
-      const date = new Date(rec.start_time).toISOString().slice(0, 10);
-      const slug = rec.filename?.replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 50) || rec.id;
-
-      // Prefer MP3 (matches download.ts): smaller/more compatible than raw
-      // Opus, and ffprobe/ffmpeg downstream handle it without surprises.
-      const mp3Url = await client.getMp3Url(rec.id);
       let buffer: ArrayBuffer;
       let ext = 'opus';
-      if (mp3Url) {
-        const res = await fetch(mp3Url);
+      if (rec.v4_file_id) {
+        // Plaud 4.0: presigned URL from the file detail (expires ~1h, so fetch now).
+        const audio = await client.getAudioUrlV4(rec.v4_file_id);
+        const res = await fetch(audio.url);
+        if (!res.ok) throw new Error(`audio download failed: HTTP ${res.status}`);
         buffer = await res.arrayBuffer();
-        ext = 'mp3';
+        ext = audio.ext;
       } else {
-        buffer = await client.downloadAudio(rec.id);
+        // Prefer MP3 (matches download.ts): smaller/more compatible than raw
+        // Opus, and ffprobe/ffmpeg downstream handle it without surprises.
+        const mp3Url = await client.getMp3Url(rec.id);
+        if (mp3Url) {
+          const res = await fetch(mp3Url);
+          buffer = await res.arrayBuffer();
+          ext = 'mp3';
+        } else {
+          buffer = await client.downloadAudio(rec.id);
+        }
       }
+      if (buffer.byteLength === 0) throw new Error('empty audio file');
 
-      const audioFile = path.join(folder, `${date}_${slug}_${rec.id}.${ext}`);
+      const audioFile = path.join(folder, audioFileName(rec, ext));
       fs.writeFileSync(audioFile, Buffer.from(buffer));
       markSynced(statePath, rec.id);
       synced.add(rec.id);
@@ -92,6 +111,7 @@ export async function syncAudioCommand(args: string[]): Promise<void> {
 
   const parts: string[] = [];
   if (fetched > 0) parts.push(`fetched ${fetched} new recording(s)`);
+  if (held > 0) parts.push(`${held} held as too long (over ${maxMinutes} min)`);
   if (failed > 0) parts.push(`${failed} failed (will retry next run)`);
   console.log(parts.length > 0 ? parts.join(', ') + '.' : 'Already up to date.');
 }

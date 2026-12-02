@@ -73,7 +73,12 @@ export interface PlaudRecording {
   is_summary: boolean;
   keywords: string[];
   serial_number: string;
+  /** Plaud 4.0 file id (of_<legacy id> for migrated recordings, f_... for new ones). */
+  v4_file_id?: string;
 }
+
+/** Legacy /file/... answer on accounts migrated to Plaud's 4.0 backend. */
+export const PLAUD_V4_MIGRATED_STATUS = -1800907;
 
 export interface PlaudRecordingDetail extends PlaudRecording {
   transcript: string;
